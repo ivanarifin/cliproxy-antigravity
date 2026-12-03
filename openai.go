@@ -96,6 +96,36 @@ const (
 	bridgeReadPolicyStagedMedia = "You have no shell, editor, or network tools for this request: do not modify files, run commands, or inspect the environment. The caller will name exactly one request file; read only that file, and then any attachment paths named inside it, and nothing else. Answer from them, and never leave the reply empty.\n\n"
 )
 
+// bridgePreamble opens a prompt that starts a fresh agy session.
+func bridgePreamble(staged, media bool) string {
+	policy := bridgeReadPolicy
+	switch {
+	case staged && media:
+		policy = bridgeReadPolicyStagedMedia
+	case staged:
+		policy = bridgeReadPolicyStaged
+	case media:
+		policy = bridgeReadPolicyMedia
+	}
+	return "You are answering a request forwarded through an OpenAI-compatible chat-completions bridge to the official Antigravity CLI.\n" +
+		"Follow the system and developer instructions in the conversation below, then answer the latest user request. Return only the assistant response.\n" +
+		policy
+}
+
+// withStagedPreamble lets a prompt that was built once (building fetches ACP attachments) be staged.
+func withStagedPreamble(prompt string) string {
+	for _, media := range []bool{false, true} {
+		if rest, ok := strings.CutPrefix(prompt, bridgePreamble(false, media)); ok {
+			return bridgePreamble(true, media) + rest
+		}
+	}
+	// A resumed media turn starts with the read policy alone.
+	if rest, ok := strings.CutPrefix(prompt, bridgeReadPolicyMedia); ok {
+		return bridgeReadPolicyStagedMedia + rest
+	}
+	return prompt
+}
+
 func buildChatPrompt(req chatCompletionRequest, convID, workdir string) (string, error) {
 	// Auxiliary builds (token counting, previews) must not pin staged media.
 	var mediaRefs []string
@@ -167,18 +197,7 @@ func buildChatPromptWithAttachments(req chatCompletionRequest, convID, workdir s
 
 	var b strings.Builder
 	if convID == "" {
-		b.WriteString("You are answering a request forwarded through an OpenAI-compatible chat-completions bridge to the official Antigravity CLI.\n")
-		b.WriteString("Follow the system and developer instructions in the conversation below, then answer the latest user request. Return only the assistant response.\n")
-		switch {
-		case staged && requestHasMedia(req):
-			b.WriteString(bridgeReadPolicyStagedMedia)
-		case staged:
-			b.WriteString(bridgeReadPolicyStaged)
-		case requestHasMedia(req):
-			b.WriteString(bridgeReadPolicyMedia)
-		default:
-			b.WriteString(bridgeReadPolicy)
-		}
+		b.WriteString(bridgePreamble(staged, requestHasMedia(req)))
 	} else if requestHasMedia(req) {
 		if staged {
 			b.WriteString(bridgeReadPolicyStagedMedia)
