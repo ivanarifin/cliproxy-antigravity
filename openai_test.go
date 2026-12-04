@@ -751,6 +751,27 @@ func mustHandoff(t *testing.T) string {
 	return fileHandoffPrompt(filepath.Join(promptStagingDir(), "prompt_x.txt"), 1234)
 }
 
+func TestWithStagedPreambleKeepsMediaReadPolicy(t *testing.T) {
+	media := bridgePreamble(false, true) + "hello"
+	staged := withStagedPreamble(media)
+	if !strings.HasPrefix(staged, bridgePreamble(true, true)) {
+		t.Fatal("media prompt did not upgrade to the staged+media read policy")
+	}
+	if !strings.HasSuffix(staged, "hello") {
+		t.Fatal("media prompt body changed while upgrading its read policy")
+	}
+
+	resumed := bridgeReadPolicyMedia + "hi"
+	if got := withStagedPreamble(resumed); !strings.HasPrefix(got, bridgeReadPolicyStagedMedia) || !strings.HasSuffix(got, "hi") {
+		t.Fatal("resumed media prompt did not upgrade its read policy")
+	}
+
+	plain := bridgePreamble(false, false) + "hi"
+	if got := withStagedPreamble(plain); !strings.HasPrefix(got, bridgePreamble(true, false)) {
+		t.Fatal("plain prompt did not upgrade to the staged read policy")
+	}
+}
+
 // count_tokens must reflect the conversation, not the short handoff.
 func TestPromptForTokenCountUsesFullPromptWhenStaged(t *testing.T) {
 	setConfig(pluginConfig{BinaryPath: "agy", MaxPromptBytes: 200000})
