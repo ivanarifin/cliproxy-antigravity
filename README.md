@@ -190,6 +190,22 @@ Clients can pass images using OpenAI-format `image_url` blocks (including base64
 
 The plugin decodes the image and stages it locally into `<workdir>/.cliproxy_cache/images/` for `agy` to inspect.
 
+### Audio, Video, and File Attachments
+
+ACP only advertises image prompts, so requests carrying `input_audio`, `video_url`, `input_video`, `file`, or `input_file` blocks are executed in `print` mode instead. The plugin stages each attachment under `<workdir>/.cliproxy_media/` and references it with an `@path` mention; `agy` reads it with its own file tool, so no ffmpeg, whisper, or other external dependency is required.
+
+```json
+{
+  "role": "user",
+  "content": [
+    {"type": "text", "text": "What does the video say?"},
+    {"type": "video_url", "video_url": {"url": "data:video/mp4;base64,AAAA..."}}
+  ]
+}
+```
+
+`video_url` and `file.file_data` accept base64/data URLs, while `input_audio.data` expects raw base64; `video_url.url` and `file.file_url` also accept remote `http(s)` URLs. Attachments are capped at 100 MB and staged files are cleaned up after 24 hours. The prompt policy only permits reading the staged attachment paths for that request.
+
 ### Client-Side Tool Calling
 
 When client applications (like Cline, RooCode, or Cursor) provide OpenAI `tools[]`, the plugin activates structured tool-calling mode. If the model invokes a tool, the response returns standard OpenAI `tool_calls`:
