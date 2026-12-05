@@ -1132,6 +1132,7 @@ func newAgyCommand(ctx context.Context, cfg pluginConfig, opts agyOptions, promp
 
 func runAgyJSON(cfg pluginConfig, opts agyOptions, prompt string) (result agyResult, stderrText string, err error) {
 	defer func() {
+		err = handleTOSFailover(cfg.AccountHome, err)
 		noteAccountCooldownFromError(cfg.AccountHome, err)
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout(cfg))
