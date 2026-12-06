@@ -240,6 +240,9 @@ func planACP(req rpcExecutorRequest, opts agyOptions, cfg pluginConfig) (*acpPla
 				releaseMediaRefs(mediaPathsFromBlocks(attachments))
 			}
 		}
+		if err == nil && len(attachments) > 0 && strings.HasPrefix(text, "READ THIS FIRST:") {
+			text = withAttachmentReadException(text)
+		}
 		if err == nil {
 			plan.reuse = conv
 			plan.follow = append([]acpPromptBlock{{"type": "text", "text": text}}, attachments...)
