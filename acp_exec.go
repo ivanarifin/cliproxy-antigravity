@@ -197,6 +197,9 @@ func buildACPBlocks(p *acpPlan) ([]acpPromptBlock, []string, error) {
 		releaseMediaRefs(mediaPathsFromBlocks(attachments))
 		return nil, nil, err
 	}
+	if len(attachments) > 0 && strings.HasPrefix(prompt, "READ THIS FIRST:") {
+		prompt = withAttachmentReadException(prompt)
+	}
 	blocks := []acpPromptBlock{{"type": "text", "text": prompt}}
 	return append(blocks, attachments...), mediaPathsFromBlocks(attachments), nil
 }

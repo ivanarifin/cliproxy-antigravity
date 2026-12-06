@@ -66,6 +66,13 @@ func releaseAndClearAttachments(attachments *[]acpPromptBlock) {
 	}
 }
 
+// withAttachmentReadException reopens file access for this turn's attachment links
+// when an oversized prompt is replaced by a handoff prompt whose default rule
+// forbids reading any file other than the staged handoff.
+func withAttachmentReadException(prompt string) string {
+	return prompt + "\nThe attachment files linked in this turn's [Attached ...] markers are also allowed: read them with the same file tool when needed to answer.\n"
+}
+
 func mediaPathsFromBlocks(blocks []acpPromptBlock) []string {
 	var paths []string
 	for _, b := range blocks {

@@ -1106,3 +1106,30 @@ func TestACPAttachmentsUseResourceLinks(t *testing.T) {
 		t.Fatalf("attachment uri = %q, want file://", uri)
 	}
 }
+
+func TestACPStagedPromptWithMediaGrantsAttachmentReads(t *testing.T) {
+	workdir := t.TempDir()
+	audio := base64.StdEncoding.EncodeToString([]byte("RIFF\x00\x00\x00\x00WAVEfmt "))
+	req := chatCompletionRequest{Model: "agy/default", Messages: []chatMessage{{Role: "user", Content: json.RawMessage(`[{"type":"text","text":"` + strings.Repeat("long context ", 40) + `"},{"type":"input_audio","input_audio":{"data":"` + audio + `","format":"wav"}}]`)}}}
+	plan := &acpPlan{
+		chatReq:  req,
+		opts:     agyOptions{},
+		cfg:      pluginConfig{Workdir: workdir, MaxPromptBytes: 120, MaxPromptAction: promptActionStage},
+		messages: req.Messages,
+	}
+	defer plan.release()
+	blocks, err := plan.ensureFull()
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, _ := blocks[0]["text"].(string)
+	if !strings.HasPrefix(text, "READ THIS FIRST:") {
+		t.Fatalf("prompt was not staged: %q", text)
+	}
+	if !strings.Contains(text, "The attachment files linked in this turn's [Attached ...] markers are also allowed") {
+		t.Fatalf("staged prompt does not allow reading attachments: %q", text)
+	}
+	if len(blocks) < 2 || blocks[1]["type"] != "resource_link" {
+		t.Fatalf("attachment block missing: %#v", blocks)
+	}
+}
