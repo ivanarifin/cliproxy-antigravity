@@ -216,6 +216,10 @@ func TestUseACPFallsBackToPrintForConversationID(t *testing.T) {
 	if useACP(cfg, agyOptions{}) {
 		t.Fatal("mode=print must not use ACP")
 	}
+	cfg.Mode = modeACP
+	if useACP(cfg, agyOptions{HasVideo: true}) {
+		t.Fatal("video requests must stay on print mode")
+	}
 }
 
 func TestRequestHasMedia(t *testing.T) {
@@ -1131,5 +1135,31 @@ func TestACPStagedPromptWithMediaGrantsAttachmentReads(t *testing.T) {
 	}
 	if len(blocks) < 2 || blocks[1]["type"] != "resource_link" {
 		t.Fatalf("attachment block missing: %#v", blocks)
+	}
+}
+
+func TestRequestHasVideo(t *testing.T) {
+	makeReq := func(block string) chatCompletionRequest {
+		return chatCompletionRequest{Messages: []chatMessage{{
+			Role:    "user",
+			Content: json.RawMessage(`[{"type":"text","text":"hi"},` + block + `]`),
+		}}}
+	}
+	if requestHasVideo(makeReq(`{"type":"text","text":"plain"}`)) {
+		t.Fatal("plain text must not be treated as video")
+	}
+	if requestHasVideo(makeReq(`{"type":"input_audio","input_audio":{"data":"AA==","format":"wav"}}`)) {
+		t.Fatal("audio runs on ACP and must not be treated as video")
+	}
+	if requestHasVideo(makeReq(`{"type":"image_url","image_url":{"url":"data:image/png;base64,AA=="}}`)) {
+		t.Fatal("images must not be treated as video")
+	}
+	for _, block := range []string{
+		`{"type":"video_url","video_url":{"url":"data:video/mp4;base64,AA=="}}`,
+		`{"type":"input_video","input_video":{"data":"AA=="}}`,
+	} {
+		if !requestHasVideo(makeReq(block)) {
+			t.Fatalf("expected video for %s", block)
+		}
 	}
 }

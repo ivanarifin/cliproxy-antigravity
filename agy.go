@@ -64,6 +64,7 @@ type agyOptions struct {
 	ConversationID  string
 	ReasoningEffort string
 	HasTools        bool
+	HasVideo        bool
 }
 
 type processRegistry struct {
@@ -1029,6 +1030,7 @@ func parseExecutionOptions(req rpcExecutorRequest, cfg pluginConfig) (agyOptions
 		ConversationID:  requestConversationID(chatReq.conversationFields, req.Headers, req.Metadata),
 		ReasoningEffort: effort,
 		HasTools:        len(chatReq.Tools) > 0,
+		HasVideo:        requestHasVideo(chatReq),
 	}, requestedModel
 }
 
@@ -1045,6 +1047,25 @@ func requestHasMedia(req chatCompletionRequest) bool {
 		for _, block := range blocks {
 			switch block["type"] {
 			case "input_audio", "video_url", "input_video", "file", "input_file":
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// requestHasVideo reports whether the request carries a video block. Video stays
+// on print mode because the ACP file tool only returns visual frames, while agy's
+// native attachment pipeline also analyzes the audio track.
+func requestHasVideo(req chatCompletionRequest) bool {
+	for _, msg := range req.Messages {
+		var blocks []map[string]any
+		if err := json.Unmarshal(msg.Content, &blocks); err != nil {
+			continue
+		}
+		for _, block := range blocks {
+			switch block["type"] {
+			case "video_url", "input_video":
 				return true
 			}
 		}
