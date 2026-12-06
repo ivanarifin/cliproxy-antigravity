@@ -1067,6 +1067,10 @@ func requestHasVideo(req chatCompletionRequest) bool {
 			switch block["type"] {
 			case "video_url", "input_video":
 				return true
+			case "file", "input_file":
+				if fileBlockLooksLikeVideo(block) {
+					return true
+				}
 			}
 		}
 	}

@@ -204,6 +204,44 @@ func nestedString(block map[string]any, outer, inner string) string {
 	return strings.TrimSpace(s)
 }
 
+// fileBlockLooksLikeVideo reports whether a file/input_file block names a video,
+// either by declared mime type, data URL prefix, or filename/URL extension. Such
+// blocks must stay on print mode so agy's attachment pipeline can decode the
+// audio track; the ACP file tool only returns visual frames.
+func fileBlockLooksLikeVideo(block map[string]any) bool {
+	refs := []string{
+		nestedString(block, "file", "mime_type"),
+		nestedString(block, "file", "file_data"),
+		nestedString(block, "file", "file_url"),
+		nestedString(block, "file", "filename"),
+		nestedString(block, "input_file", "mime_type"),
+		nestedString(block, "input_file", "file_data"),
+		nestedString(block, "input_file", "file_url"),
+		nestedString(block, "input_file", "filename"),
+	}
+	for _, key := range []string{"mime_type", "file_data", "file_url", "filename"} {
+		if value, ok := block[key].(string); ok {
+			refs = append(refs, strings.TrimSpace(value))
+		}
+	}
+	for _, ref := range refs {
+		ref = strings.ToLower(strings.TrimSpace(ref))
+		if ref == "" {
+			continue
+		}
+		if strings.HasPrefix(ref, "video/") || strings.HasPrefix(ref, "data:video/") {
+			return true
+		}
+		clean := strings.SplitN(ref, "?", 2)[0]
+		clean = strings.SplitN(clean, "#", 2)[0]
+		switch filepath.Ext(clean) {
+		case ".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".mpeg", ".mpg", ".3gp":
+			return true
+		}
+	}
+	return false
+}
+
 func decodeMediaRef(ref, fallbackType string) ([]byte, string, error) {
 	ref = strings.TrimSpace(ref)
 	switch {

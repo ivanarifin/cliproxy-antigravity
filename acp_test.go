@@ -1157,9 +1157,14 @@ func TestRequestHasVideo(t *testing.T) {
 	for _, block := range []string{
 		`{"type":"video_url","video_url":{"url":"data:video/mp4;base64,AA=="}}`,
 		`{"type":"input_video","input_video":{"data":"AA=="}}`,
+		`{"type":"file","file":{"filename":"clip.mp4","file_data":"data:video/mp4;base64,AA=="}}`,
+		`{"type":"input_file","filename":"talk.mov","file_data":"data:application/octet-stream;base64,AA=="}`,
 	} {
 		if !requestHasVideo(makeReq(block)) {
 			t.Fatalf("expected video for %s", block)
 		}
+	}
+	if requestHasVideo(makeReq(`{"type":"file","file":{"filename":"doc.pdf","file_data":"data:application/pdf;base64,AA=="}}`)) {
+		t.Fatal("pdf file blocks must stay on ACP")
 	}
 }
