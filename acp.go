@@ -1161,7 +1161,7 @@ func runACPOnce(ctx context.Context, cfg pluginConfig, opts agyOptions, blocks [
 // ⚠ error banner is an upstream failure even when the failed turn reports
 // usage, so it must never leak to the client as assistant content.
 func acpTurnResult(sessionID, text string, usage agyUsage) (agyResult, error) {
-	if matched, reset := agyQuotaNotice(text); matched {
+	if matched, reset := agyQuotaNotice(text); matched && agyUsageEmpty(usage) {
 		markLimitsStale()
 		msg := strings.TrimSpace(text)
 		if reset > 0 {

@@ -183,3 +183,15 @@ func TestACPQuotaNoticeBecomesRetryableError(t *testing.T) {
 		t.Fatalf("retry after = %d, want %d", pe.RetryAfterSeconds, int((2*time.Hour + 5*time.Minute).Seconds()))
 	}
 }
+
+func TestACPQuotaNoticeIgnoresModelOutput(t *testing.T) {
+	const head = "Usage Limit Reached\n\nYou have reached your current quota for this period."
+	text := head + " Your limit will reset in 2 hours 5 minutes."
+	res, err := acpTurnResult("session", text, agyUsage{TotalTokens: 10, OutputTokens: 10})
+	if err != nil {
+		t.Fatalf("model output must not be treated as an account quota notice: %v", err)
+	}
+	if res.Response != text {
+		t.Fatalf("response = %q, want the original text", res.Response)
+	}
+}
