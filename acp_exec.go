@@ -23,10 +23,10 @@ const (
 
 // useACP reports whether a request runs on the resident agy. Requests carrying a
 // conversation_id stay on print mode so conversations.go handles native resumes and handoffs.
-// Media requests (audio/video/file) also use print mode: agy ACP has no media
-// blocks, while agy -p attaches @path mentions natively.
+// Audio, video and file attachments run on ACP too: they are staged under the
+// workdir and sent as resource_link blocks, which agy reads with its file tool.
 func useACP(cfg pluginConfig, opts agyOptions) bool {
-	return cfg.Mode == modeACP && strings.TrimSpace(opts.ConversationID) == "" && !opts.HasMedia
+	return cfg.Mode == modeACP && strings.TrimSpace(opts.ConversationID) == ""
 }
 
 // remoteFetchClientOverride lets tests inject an HTTP client without bypassing SSRF tests.

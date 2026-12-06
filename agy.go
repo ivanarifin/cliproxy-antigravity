@@ -64,7 +64,6 @@ type agyOptions struct {
 	ConversationID  string
 	ReasoningEffort string
 	HasTools        bool
-	HasMedia        bool
 }
 
 type processRegistry struct {
@@ -1030,13 +1029,13 @@ func parseExecutionOptions(req rpcExecutorRequest, cfg pluginConfig) (agyOptions
 		ConversationID:  requestConversationID(chatReq.conversationFields, req.Headers, req.Metadata),
 		ReasoningEffort: effort,
 		HasTools:        len(chatReq.Tools) > 0,
-		HasMedia:        requestHasMedia(chatReq),
 	}, requestedModel
 }
 
 // requestHasMedia reports whether the request carries an audio, video, or file
-// block. agy ACP cannot ingest those, so such requests are executed in print
-// mode where agy attaches @path mentions natively.
+// block. Both modes stage those under the workdir and let agy read them with
+// its own file tool (ACP links the path as a resource_link block, print mode
+// mentions it as @path), so the prompt must use the attachment read policy.
 func requestHasMedia(req chatCompletionRequest) bool {
 	for _, msg := range req.Messages {
 		var blocks []map[string]any
