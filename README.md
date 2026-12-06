@@ -208,6 +208,8 @@ Requests carrying `input_audio`, `video_url`, `input_video`, `file`, or `input_f
 
 Media references accept raw base64, `data:` URLs, or remote `http(s)` URLs depending on the field: `video_url.url`, `input_video.url`/`input_video.data`, `file.file_data`/`file.file_url`, and nested `input_file.file_data`/`input_file.file_url`. Both the flat and nested (`{"type":"input_file","input_file":{...}}`, `{"type":"input_video","input_video":{...}}`) shapes are supported; `input_audio.data` expects raw base64 with a `format`. For raw base64 video, include `filename` (for example `clip.mp4`) so the staged file keeps a video extension. Attachments are capped at 100 MB and staged files are cleaned up after 24 hours. The prompt policy only permits reading the staged attachment paths for that request.
 
+ACP turns also watch `agy`'s stderr for the model-path 429 retry loop (`Error 429 ... RESOURCE_EXHAUSTED` followed by `Encountered retryable api error, retrying in ...`). If `agy` retries more than twice, or has announced more than 15 seconds of backoff, without sending an ACP update, the plugin cancels the turn, applies the normal account cooldown, and returns a retryable 429 instead of waiting for the request timeout (30m30s by default). Plain `Usage Limit Reached ...` notices returned as assistant text are recognized too, including `reset in 2 hours 5 minutes` and `reset on Dec 7, 2026 10:00 UTC`, and become a 429 with `Retry-After` so CLIProxyAPI can rest the account until its quota resets.
+
 ### Client-Side Tool Calling
 
 When client applications (like Cline, RooCode, or Cursor) provide OpenAI `tools[]`, the plugin activates structured tool-calling mode. If the model invokes a tool, the response returns standard OpenAI `tool_calls`:

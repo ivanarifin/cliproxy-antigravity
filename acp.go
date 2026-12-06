@@ -138,22 +138,52 @@ type acpClient struct {
 	deadOnce        sync.Once
 	deadErr         error
 	stderr          *tailBuffer
+
+	quotaMu       sync.Mutex
+	quotaTrackers map[*acpQuotaTracker]struct{}
 }
 
 type tailBuffer struct {
-	mu  sync.Mutex
-	buf []byte
-	max int
+	mu     sync.Mutex
+	buf    []byte
+	max    int
+	line   []byte
+	onLine func(string)
 }
 
 func (t *tailBuffer) Write(p []byte) (int, error) {
 	t.mu.Lock()
 	t.buf = append(t.buf, p...)
-	if len(t.buf) > t.max {
+	if t.max > 0 && len(t.buf) > t.max {
 		t.buf = t.buf[len(t.buf)-t.max:]
 	}
+	fn := t.onLine
+	var lines []string
+	if fn != nil {
+		t.line = append(t.line, p...)
+		for {
+			i := bytes.IndexByte(t.line, '\n')
+			if i < 0 {
+				break
+			}
+			lines = append(lines, strings.TrimSuffix(string(t.line[:i]), "\r"))
+			t.line = append(t.line[:0], t.line[i+1:]...)
+		}
+		if len(t.line) > 1<<20 {
+			t.line = t.line[len(t.line)-(1<<20):]
+		}
+	}
 	t.mu.Unlock()
+	for _, line := range lines {
+		fn(line)
+	}
 	return len(p), nil
+}
+
+func (t *tailBuffer) setOnLine(fn func(string)) {
+	t.mu.Lock()
+	t.onLine = fn
+	t.mu.Unlock()
 }
 
 func (t *tailBuffer) String() string {
@@ -542,7 +572,9 @@ func startACP(cfg pluginConfig, key string, temporary bool) (*acpClient, error) 
 		skipPermissions: cfg.DangerouslySkipPermissions,
 		dead:            make(chan struct{}),
 		stderr:          stderr,
+		quotaTrackers:   map[*acpQuotaTracker]struct{}{},
 	}
+	stderr.setOnLine(c.noteStderrLine)
 	go c.writeLoop()
 	go c.readLoop(out)
 
@@ -1129,6 +1161,14 @@ func runACPOnce(ctx context.Context, cfg pluginConfig, opts agyOptions, blocks [
 // ⚠ error banner is an upstream failure even when the failed turn reports
 // usage, so it must never leak to the client as assistant content.
 func acpTurnResult(sessionID, text string, usage agyUsage) (agyResult, error) {
+	if matched, reset := agyQuotaNotice(text); matched {
+		markLimitsStale()
+		msg := strings.TrimSpace(text)
+		if reset > 0 {
+			return agyResult{}, pRetryableErrorAfter("agy_rate_limit", msg, http.StatusTooManyRequests, int(reset.Seconds()))
+		}
+		return agyResult{}, pRetryableError("agy_rate_limit", msg, http.StatusTooManyRequests)
+	}
 	if agyErrorBanner(text) {
 		return agyResult{}, classifyAgyError(errors.New(strings.TrimSpace(text)), "")
 	}
@@ -1142,6 +1182,9 @@ func acpTurnResult(sessionID, text string, usage agyUsage) (agyResult, error) {
 
 // runACPTurn sends one prompt on an open session and streams its reply through onDelta.
 func runACPTurn(ctx context.Context, c *acpClient, sessionID string, sink *acpSink, blocks []acpPromptBlock, onDelta func(string) error) (agyResult, error, bool) {
+	tracker := c.trackQuota()
+	defer c.untrackQuota(tracker)
+
 	done := make(chan acpPromptOutcome, 1)
 	go func() {
 		defer func() {
@@ -1158,6 +1201,9 @@ func runACPTurn(ctx context.Context, c *acpClient, sessionID string, sink *acpSi
 		c.notify("session/cancel", map[string]any{"sessionId": sessionID})
 	}
 	handle := func(items []acpUpdate) error {
+		if len(items) > 0 {
+			tracker.noteProgress()
+		}
 		for _, u := range items {
 			if u.Kind != "agent_message_chunk" || u.Text == "" {
 				continue
@@ -1207,6 +1253,13 @@ func runACPTurn(ctx context.Context, c *acpClient, sessionID string, sink *acpSi
 			err = handleTOSFailover(c.home, err)
 			noteAccountCooldownFromError(c.home, err)
 			return result, err, false
+		case msg := <-tracker.fired:
+			cancelTurn()
+			waitPrompt(done)
+			log.Printf("antigravity quota watchdog: %s", msg)
+			err := classifyAgyError(errors.New(msg), "")
+			noteAccountCooldownFromError(c.home, err)
+			return agyResult{}, err, false
 		case <-ctx.Done():
 			cancelTurn()
 			waitPrompt(done)

@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -1202,6 +1203,14 @@ func runAgyJSON(cfg pluginConfig, opts agyOptions, prompt string) (result agyRes
 	if errWait != nil {
 		return result, stderr.String(), classifyAgyError(errWait, stderr.String())
 	}
+	if matched, reset := agyQuotaNotice(result.Response); matched {
+		markLimitsStale()
+		msg := strings.TrimSpace(result.Response)
+		if reset > 0 {
+			return result, stderr.String(), pRetryableErrorAfter("agy_rate_limit", msg, http.StatusTooManyRequests, int(reset.Seconds()))
+		}
+		return result, stderr.String(), pRetryableError("agy_rate_limit", msg, http.StatusTooManyRequests)
+	}
 	return result, stderr.String(), nil
 }
 
@@ -1404,6 +1413,76 @@ func agyAccountNotEligibleError(msg string, autoDisable bool) error {
 // The account-level checks are anchored to the known upstream banner wording so
 // an ordinary answer that merely discusses Terms of Service or licensing is not
 // rejected as an account failure.
+// agyQuotaNotice recognizes the plain quota notice agy returns as assistant
+// text when an account is exhausted. It is distinct from the ⚠ banner
+// handled by agyErrorBanner.
+func agyQuotaNotice(text string) (bool, time.Duration) {
+	s := strings.ReplaceAll(strings.TrimSpace(text), "\r\n", "\n")
+	const head = "Usage Limit Reached\n\nYou have reached your current quota for this period."
+	idx := strings.LastIndex(s, head)
+	if idx < 0 || (idx > 0 && s[idx-1] != '\n') {
+		return false, 0
+	}
+	rest := strings.TrimSpace(s[idx+len(head):])
+	if rest == "" {
+		return true, 0
+	}
+	const inPrefix = "Your limit will reset in "
+	if strings.HasPrefix(rest, inPrefix) {
+		if d, ok := parseQuotaRelativeDuration(rest[len(inPrefix):]); ok {
+			return true, d
+		}
+		return false, 0
+	}
+	const onPrefix = "Your limit will reset on "
+	if strings.HasPrefix(rest, onPrefix) {
+		raw := strings.TrimSpace(strings.TrimSuffix(rest[len(onPrefix):], "."))
+		t, err := time.Parse("Jan 2, 2006 15:04 MST", raw)
+		if err != nil {
+			return false, 0
+		}
+		if d := time.Until(t); d > 0 {
+			return true, d
+		}
+		return true, 0
+	}
+	return false, 0
+}
+
+func parseQuotaRelativeDuration(raw string) (time.Duration, bool) {
+	raw = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+	raw = strings.ReplaceAll(raw, ",", "")
+	fields := strings.Fields(raw)
+	if len(fields) == 0 || len(fields)%2 != 0 {
+		return 0, false
+	}
+	var total time.Duration
+	for i := 0; i < len(fields); i += 2 {
+		n, err := strconv.Atoi(fields[i])
+		if err != nil || n < 0 {
+			return 0, false
+		}
+		var unit time.Duration
+		switch strings.ToLower(strings.TrimSuffix(fields[i+1], "s")) {
+		case "day":
+			unit = 24 * time.Hour
+		case "hour":
+			unit = time.Hour
+		case "minute":
+			unit = time.Minute
+		case "second":
+			unit = time.Second
+		default:
+			return 0, false
+		}
+		total += time.Duration(n) * unit
+	}
+	if total <= 0 {
+		return 0, false
+	}
+	return total, true
+}
+
 func agyErrorBanner(msg string) bool {
 	t := strings.TrimSpace(msg)
 	if !strings.HasPrefix(t, "⚠") {
