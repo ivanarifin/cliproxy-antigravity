@@ -1203,7 +1203,7 @@ func runAgyJSON(cfg pluginConfig, opts agyOptions, prompt string) (result agyRes
 	if errWait != nil {
 		return result, stderr.String(), classifyAgyError(errWait, stderr.String())
 	}
-	if matched, reset := agyQuotaNotice(result.Response); matched {
+	if matched, reset := agyQuotaNotice(result.Response); matched && agyUsageEmpty(result.Usage) {
 		markLimitsStale()
 		msg := strings.TrimSpace(result.Response)
 		if reset > 0 {
@@ -1447,6 +1447,11 @@ func agyQuotaNotice(text string) (bool, time.Duration) {
 		return true, 0
 	}
 	return false, 0
+}
+
+func agyUsageEmpty(usage agyUsage) bool {
+	return usage.InputTokens == 0 && usage.OutputTokens == 0 && usage.ThinkingTokens == 0 &&
+		usage.CacheReadTokens == 0 && usage.TotalTokens == 0
 }
 
 func parseQuotaRelativeDuration(raw string) (time.Duration, bool) {
