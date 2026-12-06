@@ -14,6 +14,8 @@ All notable changes to this project will be documented here.
 
 ### Fixed
 
+- ACP turns no longer hang when `agy` is stuck in a model-path 429 retry loop: stderr is scanned live, and after more than two retries or 15 seconds of announced backoff without an ACP update the turn is cancelled, the account is cooled down, and a retryable 429 is returned instead of waiting for the 30m30s request timeout.
+- Plain `Usage Limit Reached ...` notices returned as assistant text (without the `⚠` prefix) are now recognized as quota errors in both ACP and print modes, including relative (`reset in 2 hours 5 minutes`) and absolute (`reset on ... UTC`) reset times, and become a retryable 429 with `Retry-After`.
 - Nested `input_video` (`data`/`url`) and `input_file` (`file_data`/`file_url`) blocks are now staged like their flat equivalents, so video sent in those OpenAI-style shapes routes to `print` and keeps its audio track instead of failing with `attachment has no data`.
 - Tool-call arguments that are almost JSON but contain invalid escapes (for example `\s` in a shell command), trailing commas, unescaped quotes, or raw newlines are repaired as a fallback instead of being dropped and surfaced as plain text, so the command actually runs (ported from #64).
 - A turn that ends with an empty reply now keeps its ACP session for the client's retry, which continues with only the new turn instead of replaying the whole transcript (ported from #46).
