@@ -212,9 +212,6 @@ func TestUseACPFallsBackToPrintForConversationID(t *testing.T) {
 	if useACP(cfg, agyOptions{ConversationID: "agy.v1.abc"}) {
 		t.Fatal("requests with conversation_id must stay on print mode")
 	}
-	if useACP(cfg, agyOptions{HasMedia: true}) {
-		t.Fatal("media requests must stay on print mode")
-	}
 	cfg.Mode = modePrint
 	if useACP(cfg, agyOptions{}) {
 		t.Fatal("mode=print must not use ACP")
@@ -1081,5 +1078,31 @@ func TestACPEmptyReplyKeepsSessionForRetry(t *testing.T) {
 	}
 	if len(plan3.follow) == 0 || !strings.Contains(fmt.Sprint(plan3.follow[0]["text"]), "next step") {
 		t.Fatalf("retry: expected a follow-up with only the new turn, got %+v", plan3.follow)
+	}
+}
+
+func TestACPAttachmentsUseResourceLinks(t *testing.T) {
+	workdir := t.TempDir()
+	audio := base64.StdEncoding.EncodeToString([]byte("RIFF\x00\x00\x00\x00WAVEfmt "))
+	req := chatCompletionRequest{Model: "agy/default", Messages: []chatMessage{{Role: "user", Content: json.RawMessage(`[{"type":"text","text":"transcribe"},{"type":"input_audio","input_audio":{"data":"` + audio + `","format":"wav"}}]`)}}}
+	var attachments []acpPromptBlock
+	prompt, err := buildChatPromptWithAttachments(req, "", workdir, false, &attachments, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseMediaRefs(mediaPathsFromBlocks(attachments))
+	if !strings.Contains(prompt, "[Attached audio]") {
+		t.Fatalf("prompt missing attachment marker: %q", prompt)
+	}
+	if len(attachments) != 1 {
+		t.Fatalf("attachments = %d, want 1", len(attachments))
+	}
+	link := attachments[0]
+	if link["type"] != "resource_link" {
+		t.Fatalf("attachment type = %v, want resource_link", link["type"])
+	}
+	uri, _ := link["uri"].(string)
+	if !strings.HasPrefix(uri, "file://") {
+		t.Fatalf("attachment uri = %q, want file://", uri)
 	}
 }

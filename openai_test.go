@@ -1418,7 +1418,7 @@ func TestExecuteStreamKillsSilentAgyOnKeepaliveError(t *testing.T) {
 	}
 }
 
-// Media attachments are staged for print mode and then read by agy itself, so
+// Media attachments are staged under the workdir and then read by agy itself, so
 // the prompt must permit reading exactly the attachment paths it names instead
 // of carrying the no-read bridge policy.
 func TestMediaPromptUsesAttachmentReadPolicy(t *testing.T) {
