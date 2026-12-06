@@ -14,6 +14,7 @@ All notable changes to this project will be documented here.
 
 ### Fixed
 
+- Nested `input_video` (`data`/`url`) and `input_file` (`file_data`/`file_url`) blocks are now staged like their flat equivalents, so video sent in those OpenAI-style shapes routes to `print` and keeps its audio track instead of failing with `attachment has no data`.
 - Tool-call arguments that are almost JSON but contain invalid escapes (for example `\s` in a shell command), trailing commas, unescaped quotes, or raw newlines are repaired as a fallback instead of being dropped and surfaced as plain text, so the command actually runs (ported from #64).
 - A turn that ends with an empty reply now keeps its ACP session for the client's retry, which continues with only the new turn instead of replaying the whole transcript (ported from #46).
 - Auto-disabled accounts no longer abort the in-flight request. On a license/TOS/eligibility rejection the plugin now disables the matching `agy` auth file and returns a retryable HTTP 503 (`agy_tos_disabled`) instead of `tos_violation`/403, so CLIProxyAPI fails over to the next account inside the same request; the host watcher retires the disabled account's ACP worker. Clients see the rejection only if every account fails.
