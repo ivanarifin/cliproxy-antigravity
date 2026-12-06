@@ -194,7 +194,7 @@ The plugin decodes the image and stages it locally into `<workdir>/.cliproxy_cac
 
 ### Audio, Video, and File Attachments
 
-Requests carrying `input_audio`, `video_url`, `input_video`, `file`, or `input_file` blocks are staged under `<workdir>/.cliproxy_media/` and handed to `agy` as a `resource_link` block (`mode: acp`) or an `@path` mention (`mode: print`). Audio and file blocks run on ACP: `agy` 1.5.25 advertises `audio: false` and ignores embedded `resource` blobs and `audio` blocks, but its file tool decodes them from a `resource_link` path. Video blocks (`video_url`, `input_video`) stay on print mode because the ACP file tool only returns visual frames, while agy's native attachment pipeline also analyzes the audio track (verified with a green video carrying an 880 Hz tone). No ffmpeg, whisper, or other external dependency is required either way.
+Requests carrying `input_audio`, `video_url`, `input_video`, `file`, or `input_file` blocks are staged under `<workdir>/.cliproxy_media/` and handed to `agy` as a `resource_link` block (`mode: acp`) or an `@path` mention (`mode: print`). Audio and file blocks run on ACP: `agy` 1.5.25 advertises `audio: false` and ignores embedded `resource` blobs and `audio` blocks, but its file tool decodes them from a `resource_link` path. Video blocks (`video_url`, `input_video`, and `file`/`input_file` blocks whose mime type or filename is a video) stay on print mode because the ACP file tool only returns visual frames, while agy's native attachment pipeline also analyzes the audio track (verified with a green video carrying an 880 Hz tone). No ffmpeg, whisper, or other external dependency is required either way.
 
 ```json
 {
