@@ -1159,6 +1159,7 @@ func TestRequestHasVideo(t *testing.T) {
 		`{"type":"input_video","input_video":{"data":"AA=="}}`,
 		`{"type":"file","file":{"filename":"clip.mp4","file_data":"data:video/mp4;base64,AA=="}}`,
 		`{"type":"input_file","filename":"talk.mov","file_data":"data:application/octet-stream;base64,AA=="}`,
+		`{"type":"input_file","input_file":{"filename":"talk.mov","file_data":"data:application/octet-stream;base64,AA=="}}`,
 	} {
 		if !requestHasVideo(makeReq(block)) {
 			t.Fatalf("expected video for %s", block)
@@ -1166,5 +1167,46 @@ func TestRequestHasVideo(t *testing.T) {
 	}
 	if requestHasVideo(makeReq(`{"type":"file","file":{"filename":"doc.pdf","file_data":"data:application/pdf;base64,AA=="}}`)) {
 		t.Fatal("pdf file blocks must stay on ACP")
+	}
+	if requestHasVideo(makeReq(`{"type":"input_file","input_file":{"filename":"doc.pdf","file_data":"data:application/pdf;base64,AA=="}}`)) {
+		t.Fatal("nested pdf input_file blocks must stay on ACP")
+	}
+}
+
+func TestACPStagesNestedInputBlocks(t *testing.T) {
+	workdir := t.TempDir()
+	mp4 := []byte{0, 0, 0, 24, 'f', 't', 'y', 'p', 'm', 'p', '4', '2', 0, 0, 0, 0, 'm', 'p', '4', '2', 'i', 's', 'o', 'm'}
+	encoded := base64.StdEncoding.EncodeToString(mp4)
+	cases := []struct {
+		name  string
+		block string
+	}{
+		{"input_video raw data", `{"type":"input_video","input_video":{"data":"` + encoded + `"}}`},
+		{"input_video data url", `{"type":"input_video","input_video":{"url":"data:video/mp4;base64,` + encoded + `"}}`},
+		{"nested input_file data url", `{"type":"input_file","input_file":{"filename":"clip.mp4","file_data":"data:video/mp4;base64,` + encoded + `"}}`},
+		{"nested input_file raw data", `{"type":"input_file","input_file":{"filename":"clip.mov","file_data":"` + encoded + `"}}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var block map[string]any
+			if err := json.Unmarshal([]byte(tc.block), &block); err != nil {
+				t.Fatal(err)
+			}
+			path, mimeType, err := stageACPMedia(block, workdir, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer releaseMediaRefs([]string{path})
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, mp4) {
+				t.Fatalf("staged bytes = %x, want %x", got, mp4)
+			}
+			if mediaLabel(mimeType) != "video" {
+				t.Fatalf("mime = %q, want a video type", mimeType)
+			}
+		})
 	}
 }

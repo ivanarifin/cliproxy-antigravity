@@ -206,7 +206,7 @@ Requests carrying `input_audio`, `video_url`, `input_video`, `file`, or `input_f
 }
 ```
 
-`video_url` and `file.file_data` accept base64/data URLs, while `input_audio.data` expects raw base64; `video_url.url` and `file.file_url` also accept remote `http(s)` URLs. Attachments are capped at 100 MB and staged files are cleaned up after 24 hours. The prompt policy only permits reading the staged attachment paths for that request.
+Media references accept raw base64, `data:` URLs, or remote `http(s)` URLs depending on the field: `video_url.url`, `input_video.url`/`input_video.data`, `file.file_data`/`file.file_url`, and nested `input_file.file_data`/`input_file.file_url`. Both the flat and nested (`{"type":"input_file","input_file":{...}}`, `{"type":"input_video","input_video":{...}}`) shapes are supported; `input_audio.data` expects raw base64 with a `format`. For raw base64 video, include `filename` (for example `clip.mp4`) so the staged file keeps a video extension. Attachments are capped at 100 MB and staged files are cleaned up after 24 hours. The prompt policy only permits reading the staged attachment paths for that request.
 
 ### Client-Side Tool Calling
 

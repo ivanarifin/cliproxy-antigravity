@@ -157,26 +157,39 @@ func stageACPMedia(block map[string]any, workdir string, requestKeep map[string]
 			data, mimeType = wavFromPCM16(data), "audio/wav"
 		}
 	case "video_url", "input_video":
-		ref := nestedString(block, "video_url", "url")
-		if ref == "" {
-			ref, _ = block["url"].(string)
-		}
-		if ref == "" {
-			ref, _ = block["video_url"].(string)
-		}
+		ref := firstMediaRef(
+			nestedString(block, "video_url", "url"),
+			nestedString(block, "video_url", "data"),
+			nestedString(block, "input_video", "url"),
+			nestedString(block, "input_video", "data"),
+			nestedString(block, "input_video", "video_url"),
+			blockString(block, "url"),
+			blockString(block, "video_url"),
+			blockString(block, "data"),
+		)
 		if data, mimeType, err = decodeMediaRef(ref, "video/mp4"); err != nil {
 			return "", "", err
 		}
 	case "file", "input_file":
-		ref := nestedString(block, "file", "file_data")
-		if ref == "" {
-			ref, _ = block["file_data"].(string)
-		}
-		if ref == "" {
-			ref = nestedString(block, "file", "file_url")
-		}
-		name = nestedString(block, "file", "filename")
-		if data, mimeType, err = decodeMediaRef(ref, mimeFromName(name)); err != nil {
+		ref := firstMediaRef(
+			nestedString(block, "file", "file_data"),
+			nestedString(block, "input_file", "file_data"),
+			nestedString(block, "file", "file_url"),
+			nestedString(block, "input_file", "file_url"),
+			blockString(block, "file_data"),
+			blockString(block, "file_url"),
+		)
+		name = firstMediaRef(
+			nestedString(block, "file", "filename"),
+			nestedString(block, "input_file", "filename"),
+			blockString(block, "filename"),
+		)
+		declared := firstMediaRef(
+			nestedString(block, "file", "mime_type"),
+			nestedString(block, "input_file", "mime_type"),
+			blockString(block, "mime_type"),
+		)
+		if data, mimeType, err = decodeMediaRef(ref, nonEmpty(declared, mimeFromName(name))); err != nil {
 			return "", "", err
 		}
 	default:
@@ -202,6 +215,20 @@ func nestedString(block map[string]any, outer, inner string) string {
 	m, _ := block[outer].(map[string]any)
 	s, _ := m[inner].(string)
 	return strings.TrimSpace(s)
+}
+
+func blockString(block map[string]any, key string) string {
+	s, _ := block[key].(string)
+	return strings.TrimSpace(s)
+}
+
+func firstMediaRef(refs ...string) string {
+	for _, ref := range refs {
+		if ref = strings.TrimSpace(ref); ref != "" {
+			return ref
+		}
+	}
+	return ""
 }
 
 // fileBlockLooksLikeVideo reports whether a file/input_file block names a video,
