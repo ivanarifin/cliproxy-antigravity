@@ -296,23 +296,6 @@
     return node;
   }
 
-  function linkify(text) {
-    const frag = document.createDocumentFragment();
-    const pattern = /https?:\/\/[^\s<>"']+/g;
-    let last = 0;
-    let match;
-    while ((match = pattern.exec(String(text))) !== null) {
-      if (match.index > last) frag.append(String(text).slice(last, match.index));
-      const raw = match[0];
-      const url = raw.replace(/[.,;:)\]]+$/, '');
-      frag.append(el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, url));
-      last = match.index + url.length;
-      if (url.length < raw.length) frag.append(raw.slice(url.length));
-    }
-    if (last < String(text).length) frag.append(String(text).slice(last));
-    return frag;
-  }
-
   function bucketRow(b) {
     const disabled = b.disabled;
     const frac = disabled ? 1 : (typeof b.remaining_fraction === 'number' ? b.remaining_fraction : null);
@@ -353,7 +336,7 @@
       if (state.status === 'loading') {
         details = el('div', { class: 'meta', style: 'margin-top:12px' }, 'Loading limits…');
       } else if (state.status === 'error') {
-        details = el('div', { class: 'err' }, 'Could not load limits. ', hideEmail ? null : linkify(state.error));
+        details = el('div', { class: 'err' }, 'Could not load limits. ' + (hideEmail ? '' : state.error));
         details.append(el('button', { type: 'button', onclick: () => loadLimits(acc, true) }, 'Retry'));
       } else if (state.status === 'ready') {
         const groups = el('div', { class: 'groups' });
@@ -365,7 +348,7 @@
           el('div', { class: 'meta', style: 'margin-top:8px' },
             state.fetchedAt ? 'Limits checked ' + new Date(state.fetchedAt).toLocaleString() : '',
             el('button', { type: 'button', onclick: () => loadLimits(acc, true) }, 'Refresh limits')));
-        if (state.error) details.append(el('div', { class: 'err' }, 'Could not refresh limits. Showing previous values. ', hideEmail ? null : linkify(state.error)));
+        if (state.error) details.append(el('div', { class: 'err' }, 'Could not refresh limits. Showing previous values. ' + (hideEmail ? '' : state.error)));
       }
     }
     return el('div', { class: 'account' },
@@ -377,7 +360,7 @@
       details,
       acc.error ? el('div', { class: 'err' },
         'Account details unavailable. ',
-        hideEmail ? null : linkify(acc.error)) : null);
+        hideEmail ? '' : acc.error) : null);
   }
 
   function render() {
