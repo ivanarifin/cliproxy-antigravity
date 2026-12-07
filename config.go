@@ -26,7 +26,7 @@ type pluginConfig struct {
 	AutoDisableTOS             bool
 	ModelAPIMaxRetries         int
 	AccountsDir                string
-	// MaxPromptBytes, when > 0, applies MaxPromptAction ("stage" or "error") to
+	// MaxPromptBytes, when > 0, applies MaxPromptAction ("stage", "error" or "trim") to
 	// requests larger than this many bytes. Defaults to 150000 (below agy's ~190-198 KB
 	// inline prompt truncation cliff); set to 0 to disable.
 	MaxPromptBytes          int
@@ -72,12 +72,17 @@ const (
 	modePrint              = "print"
 	promptActionStage      = "stage"
 	promptActionError      = "error"
+	promptActionTrim       = "trim"
 	defaultMaxPromptBytes  = 150000
 	defaultStreamKeepalive = "15s"
 	minStreamKeepalive     = 15 * time.Second
-	// The previous fixed values, kept as defaults.
+	// The previous fixed ACP session reuse values, kept as defaults.
 	defaultACPSessionIdleTTL   = 30 * time.Minute
 	defaultACPSessionCacheSize = 256
+	minACPSessionTTL           = 10 * time.Second
+	maxACPSessionTTL           = 168 * time.Hour
+	minACPSessionCacheSize     = 16
+	maxACPSessionCacheSize     = 10000
 )
 
 // acpSettingsChanged reports a change that running resident agy processes cannot pick up.
@@ -104,6 +109,7 @@ func setConfig(cfg pluginConfig) {
 	if len(detached) > 0 {
 		closeDetachedACP(detached)
 	}
+	setConvCacheSize(cfg.ACPSessionCacheSize)
 	invalidateModels()
 	invalidateLimits()
 	// A lowered acp_max_workers applies without waiting for the next turn.
@@ -434,8 +440,8 @@ func parsePluginConfig(raw []byte) (pluginConfig, error) {
 			cfg.MaxPromptBytes = parsed
 		case "max_prompt_action":
 			action := strings.ToLower(value)
-			if action != promptActionStage && action != promptActionError {
-				return pluginConfig{}, fmt.Errorf("line %d: max_prompt_action must be stage or error", lineNo+1)
+			if action != promptActionStage && action != promptActionError && action != promptActionTrim {
+				return pluginConfig{}, fmt.Errorf("line %d: max_prompt_action must be stage, error or trim", lineNo+1)
 			}
 			cfg.MaxPromptAction = action
 		case "stream_keepalive_interval":
@@ -466,7 +472,7 @@ func parsePluginConfig(raw []byte) (pluginConfig, error) {
 			cfg.ConvDebugFile = expandHome(value)
 		case "acp_session_idle_ttl", "acp_oneshot_session_ttl":
 			d, err := time.ParseDuration(value)
-			if err != nil || d < 10*time.Second || d > 7*24*time.Hour {
+			if err != nil || d < minACPSessionTTL || d > maxACPSessionTTL {
 				return pluginConfig{}, fmt.Errorf("line %d: invalid %s %q: must be a duration from 10s to 168h", lineNo+1, key, value)
 			}
 			if key == "acp_session_idle_ttl" {
@@ -476,7 +482,7 @@ func parsePluginConfig(raw []byte) (pluginConfig, error) {
 			}
 		case "acp_session_cache_size":
 			parsed, err := strconv.Atoi(value)
-			if err != nil || parsed < 16 || parsed > 10000 {
+			if err != nil || parsed < minACPSessionCacheSize || parsed > maxACPSessionCacheSize {
 				return pluginConfig{}, fmt.Errorf("line %d: invalid acp_session_cache_size %q: must be an integer from 16 to 10000", lineNo+1, value)
 			}
 			cfg.ACPSessionCacheSize = parsed

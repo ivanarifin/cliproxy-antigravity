@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
@@ -195,6 +197,18 @@ func buildACPBlocks(p *acpPlan) ([]acpPromptBlock, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	if limit := p.cfg.MaxPromptBytes; p.cfg.MaxPromptAction == promptActionTrim && limit > 0 && len(prompt) > limit && len(attachments) == 0 {
+		// Attachments are rendered once (a URL may be single-use), so those prompts stage instead.
+		trimmed, dropped, err := trimMiddleForACP(p.chatReq, p.opts, p.cfg, limit)
+		if err != nil {
+			return nil, nil, err
+		}
+		if dropped > 0 {
+			log.Printf("cliproxy-antigravity: trimmed oversized acp prompt (%d -> %d bytes, max_prompt_bytes=%d, dropped %d of %d messages, tools=%d, model=%s)", len(prompt), len(trimmed), limit, dropped, len(p.chatReq.Messages), len(p.tools), p.opts.NativeModel)
+			prompt = trimmed
+		}
+		// When nothing can be dropped far enough, applyPromptLimit stages the untrimmed prompt below.
+	}
 	if prompt, err = p.applyPromptLimit(prompt, len(p.chatReq.Messages), false); err != nil {
 		releaseMediaRefs(mediaPathsFromBlocks(attachments))
 		return nil, nil, err
@@ -204,6 +218,56 @@ func buildACPBlocks(p *acpPlan) ([]acpPromptBlock, []string, error) {
 	}
 	blocks := []acpPromptBlock{{"type": "text", "text": prompt}}
 	return append(blocks, attachments...), mediaPathsFromBlocks(attachments), nil
+}
+
+// trimMiddleForACP fits a full ACP prompt under limit by dropping the oldest messages after the
+// leading system/developer messages and the first user message (usually the task), and inserting one
+// note at the gap. The newest messages stay complete. It returns the trimmed prompt and the number of
+// dropped messages, or ("", 0) when no amount of dropping fits: the preserved head plus the newest
+// message alone is over the limit, and the caller stages the full prompt instead.
+func trimMiddleForACP(chatReq chatCompletionRequest, opts agyOptions, cfg pluginConfig, limit int) (string, int, error) {
+	msgs := chatReq.Messages
+	head := 0
+	for head < len(msgs) && canonRole(msgs[head].Role) == "system" {
+		head++
+	}
+	if head < len(msgs) {
+		head++
+	}
+	droppable := len(msgs) - head - 1 // always keep the newest message
+	if droppable < 1 {
+		return "", 0, nil
+	}
+	build := func(drop int) (string, int, error) {
+		// Never start the kept tail on tool results whose tool call was dropped; drop them too.
+		for head+drop < len(msgs)-1 && canonRole(msgs[head+drop].Role) == "tool" {
+			drop++
+		}
+		note, err := json.Marshal(fmt.Sprintf("[%d earlier messages were omitted here to fit the agy input limit. The newest messages follow in full.]", drop))
+		if err != nil {
+			return "", 0, err
+		}
+		trimmed := chatReq
+		trimmed.Messages = append(append(append([]chatMessage(nil), msgs[:head]...), chatMessage{Role: "user", Content: note}), msgs[head+drop:]...)
+		var none []acpPromptBlock
+		text, err := buildChatPromptWithAttachments(trimmed, opts.ConversationID, cfg.Workdir, false, &none, nil)
+		return text, drop, err
+	}
+	// Binary search for the fewest dropped messages that fit.
+	best, bestDrop := "", 0
+	for lo, hi := 1, droppable; lo <= hi; {
+		mid := (lo + hi) / 2
+		text, dropped, err := build(mid)
+		if err != nil {
+			return "", 0, err
+		}
+		if len(text) <= limit {
+			best, bestDrop, hi = text, dropped, mid-1
+		} else {
+			lo = mid + 1
+		}
+	}
+	return best, bestDrop, nil
 }
 
 // executeNonStreamACP also returns the staged prompt size, which is zero for an inline prompt.
@@ -233,11 +297,12 @@ func streamHeldForLeadingBanner(streamed string, emittedLen int) bool {
 	if emittedLen != 0 {
 		return false
 	}
-	trimmed := strings.TrimLeft(streamed, " \t\r\n")
+	trimmed := strings.TrimLeftFunc(streamed, unicode.IsSpace)
 	return trimmed == "" || strings.HasPrefix(trimmed, "⚠")
 }
 
-// executeStreamACP mirrors executeStream's SSE framing, fed by ACP agent_message_chunk updates.
+// executeStreamACP mirrors executeStream's SSE framing, fed by ACP agent_message_chunk updates;
+// agent_thought_chunk updates stream as reasoning_content.
 func executeStreamACP(req rpcExecutorRequest, cfg pluginConfig, opts agyOptions) {
 	streamID := req.StreamID
 	plan, err := planACP(req, opts, cfg)
@@ -254,8 +319,11 @@ func executeStreamACP(req rpcExecutorRequest, cfg pluginConfig, opts agyOptions)
 	emittedLen := 0
 	isToolCallStream := false
 	toolDecisionPending := opts.HasTools
-	onDelta := func(delta string) error {
-		streamed.WriteString(delta)
+	onUpdate := func(u acpUpdate) error {
+		if u.Kind == "agent_thought_chunk" {
+			return out.emit(map[string]any{"reasoning_content": u.Text}, nil, nil)
+		}
+		streamed.WriteString(u.Text)
 		if toolDecisionPending {
 			switch toolCallPrefixState(streamed.String()) {
 			case toolPrefixMatch:
@@ -286,7 +354,7 @@ func executeStreamACP(req rpcExecutorRequest, cfg pluginConfig, opts agyOptions)
 		cfg,
 		opts,
 		plan,
-		onDelta,
+		onUpdate,
 		func() { out.startKeepalive(keepaliveInterval, func(error) { acpCancel() }) },
 		func() bool { return !out.hasSent() },
 	)
@@ -385,8 +453,9 @@ func discoverModelsACP(cfg pluginConfig) ([]modelInfo, map[string]string, error)
 			temp.shutdown(errors.New("discovery finished"))
 		}()
 		c = temp
+		c.busy.Add(1) // temp residents are not pooled; keep the same usage contract
 	}
-	c.busy.Add(1)
+	// livePooledACP and acquireACP return an already-reserved worker.
 	defer func() { c.busy.Add(-1); trimACPAfterWork() }()
 	ctx, cancel := context.WithTimeout(context.Background(), acpDiscoverTimeout)
 	defer cancel()

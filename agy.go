@@ -526,6 +526,25 @@ func discoverCatalog(cfg pluginConfig) ([]modelInfo, map[string]string, bool) {
 	return models, nativeByID, discoveryComplete
 }
 
+// setEffortLevels lists on each base model the efforts agy offers as <base>-<effort> variants.
+// Every model gets a non-nil level list, or CLIProxyAPI fills in GPT's levels.
+func setEffortLevels(models []modelInfo) {
+	variants := map[string]bool{}
+	for _, m := range models {
+		if base, effort, _ := splitEffortSuffix(m.ID); effort != "" {
+			variants[base+"-"+effort] = true
+		}
+	}
+	for i := range models {
+		models[i].Thinking.Levels = []string{}
+		for _, effort := range []string{"low", "medium", "high", "xhigh", "max"} {
+			if variants[models[i].ID+"-"+effort] {
+				models[i].Thinking.Levels = append(models[i].Thinking.Levels, effort)
+			}
+		}
+	}
+}
+
 // mergeDiscoveredNativeMap records direct and base-slug mappings deterministically.
 func mergeDiscoveredNativeMap(nativeByID, mapping map[string]string) {
 	// Pass 1: record direct mappings. Pass 2: normalize derived base slugs so
@@ -572,6 +591,7 @@ func cloneModels(in []modelInfo) []modelInfo {
 	for i := range out {
 		out[i].SupportedGenerationMethods = append([]string(nil), out[i].SupportedGenerationMethods...)
 	}
+	setEffortLevels(out)
 	return out
 }
 
@@ -1282,6 +1302,23 @@ func agyTransientUnavailable(msg string) bool {
 		(strings.Contains(lower, "experiencing high traffic") && strings.Contains(lower, "try again"))
 }
 
+// agyCapacityBanner matches the upstream no-capacity banner by its leading
+// wording. agyTransientUnavailable stays deliberately broad for stderr
+// diagnostics, but an assistant answer that merely mentions capacity (say, a
+// Kubernetes cluster with no free nodes) must not be discarded as a 503.
+func agyCapacityBanner(body string) bool {
+	lower := strings.ToLower(strings.TrimSpace(body))
+	if strings.HasPrefix(lower, "no capacity available for model ") {
+		return true
+	}
+	if strings.HasPrefix(lower, "our servers are experiencing high traffic") &&
+		strings.Contains(lower, "try again") {
+		return true
+	}
+	return strings.HasPrefix(lower, "unavailable (code 503)") &&
+		strings.Contains(lower, "no capacity available")
+}
+
 // agyQuotaReset extracts the reset delay from a quota banner. It understands
 // the relative form ("Resets in 98h43m51s.") and the absolute form agy uses
 // for the weekly model limit ("resets at 2026-12-08T14:15:22Z (in 93h25m0s)").
@@ -1356,6 +1393,8 @@ func agyTOSViolation(msg string) bool {
 	return isAgyTOSReason(msg) ||
 		strings.Contains(lower, "tos_violation") ||
 		strings.Contains(lower, "violation of terms of service") ||
+		strings.Contains(lower, "violation of the terms of service") ||
+		strings.Contains(lower, "violating the terms of service") ||
 		strings.Contains(lower, "terms of service violation")
 }
 
@@ -1498,7 +1537,7 @@ func agyErrorBanner(msg string) bool {
 	quotaBanner := (strings.HasPrefix(lower, "individual quota reached") &&
 		(strings.Contains(lower, "upgrade your subscription") || strings.Contains(lower, "resets in"))) ||
 		(strings.Contains(lower, "weekly limit") && strings.Contains(lower, "exhausted"))
-	return agyTransientUnavailable(body) || quotaBanner || agyAccountNotEligible(body) ||
+	return agyCapacityBanner(body) || quotaBanner || agyAccountNotEligible(body) ||
 		strings.HasPrefix(lower, "this service has been disabled in this account") ||
 		strings.HasPrefix(lower, "you do not have a valid license of this product")
 }
@@ -1700,7 +1739,7 @@ func prepareAgyExecutionWithOptions(req rpcExecutorRequest, discover, applyPromp
 			return agyExecution{}, pError("prompt_staging_failed", "failed to stage the oversized prompt: "+writeErr.Error(), http.StatusInternalServerError)
 		}
 		log.Printf("cliproxy-antigravity: staged oversized prompt (%d bytes > max_prompt_bytes=%d, messages=%d, tools=%d, model=%s)", len(staged), cfg.MaxPromptBytes, len(chatReq.Messages), len(chatReq.Tools), opts.NativeModel)
-		run.prompt = fileHandoffPromptFor(path, len(staged), len(chatReq.Tools) > 0)
+		run.prompt = fileHandoffPromptFor(path, staged, len(chatReq.Tools) > 0)
 		run.stagedBytes = len(staged)
 		cleanup = append(cleanup, func() { removeStagedPrompt(path) })
 	} else if applyPromptLimit && cfg.MaxPromptBytes == 0 && len(prompt) >= defaultMaxPromptBytes {
