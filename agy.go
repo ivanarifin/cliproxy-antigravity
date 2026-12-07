@@ -1439,75 +1439,6 @@ func agyAccountNotEligible(msg string) bool {
 		strings.Contains(lower, "not eligible for antigravity")
 }
 
-// agyVerifyAccount reports the browser-verification challenge Google returns
-// when an account must be verified before it can serve Antigravity requests.
-// It is user-actionable, so it is handled separately from terminal account
-// failures and must not auto-disable the credential.
-func agyVerifyAccount(msg string) bool {
-	lower := strings.ToLower(msg)
-	return strings.Contains(lower, "verify your account") ||
-		strings.Contains(lower, "verification required") ||
-		strings.Contains(lower, "validation_required")
-}
-
-// isAgyValidationRequired reports whether a structured agy error carries the
-// VALIDATION_REQUIRED reason emitted for unverified accounts.
-func isAgyValidationRequired(structured agyStructuredError) bool {
-	return strings.EqualFold(strings.TrimSpace(structured.Reason), "VALIDATION_REQUIRED")
-}
-
-// agyVerificationLink extracts the browser-verification URL from agy stderr,
-// including AGY_ERROR JSON whose URL fields are often escaped. It only searches
-// when the text actually asks for account verification so unrelated URLs are
-// ignored.
-func agyVerificationLink(stderr string) string {
-	lower := strings.ToLower(stderr)
-	if !strings.Contains(lower, "verify your account") &&
-		!strings.Contains(lower, "verification required") &&
-		!strings.Contains(lower, "validation_required") {
-		return ""
-	}
-	normalized := strings.NewReplacer(
-		`\/`, `/`,
-		`\u0026`, `&`,
-		`\u003d`, `=`,
-		`\u002F`, `/`,
-		`\u002f`, `/`,
-		`\"`, `"`,
-	).Replace(stderr)
-	for _, key := range []string{`"validation_url"`, `"validation_learn_more_url"`} {
-		rest := normalized
-		for {
-			i := strings.Index(rest, key)
-			if i < 0 {
-				break
-			}
-			rest = rest[i+len(key):]
-			if link := firstHTTPURL(rest); link != "" {
-				return link
-			}
-		}
-	}
-	return firstHTTPURL(normalized)
-}
-
-func firstHTTPURL(text string) string {
-	for {
-		i := strings.Index(text, "http")
-		if i < 0 {
-			return ""
-		}
-		text = text[i:]
-		if strings.HasPrefix(text, "http://") || strings.HasPrefix(text, "https://") {
-			if end := strings.IndexAny(text, "\"'<> \t\r\n\\,}"); end >= 0 {
-				text = text[:end]
-			}
-			return strings.TrimRight(text, ".,;:)]")
-		}
-		text = text[1:]
-	}
-}
-
 // agyAccountNotEligibleError builds the credential error for an ineligible
 // account under the shared auto-disable policy.
 func agyAccountNotEligibleError(msg string, autoDisable bool) error {
@@ -1628,10 +1559,6 @@ func classifyAgyError(err error, stderr string) error {
 		msg = structured.ShortError
 	}
 	lower := strings.ToLower(msg)
-	if link := agyVerificationLink(stderr); link != "" && !strings.Contains(msg, link) {
-		msg = strings.TrimSpace(msg + "\n" + link)
-		lower = strings.ToLower(msg)
-	}
 
 	if errors.Is(err, exec.ErrNotFound) || strings.Contains(lower, "executable file not found") || strings.Contains(lower, "no such file or directory") && strings.Contains(lower, "agy") {
 		return pError("agy_not_found", "official Antigravity CLI executable was not found; install agy or set binary_path", http.StatusServiceUnavailable)
@@ -1656,8 +1583,6 @@ func classifyAgyError(err error, stderr string) error {
 				detail = structured.ShortError
 			}
 			return agyAccountNotEligibleError(detail, currentConfig().AutoDisableTOS)
-		case isAgyValidationRequired(structured) || agyVerifyAccount(msg):
-			return pError("agy_validation_required", nonEmpty(msg, "Antigravity requires account verification"), http.StatusForbidden)
 		case strings.EqualFold(structured.Status, "UNAVAILABLE") || structured.ErrorCode == http.StatusServiceUnavailable:
 			// Keep recognized capacity failures retryable even if agy omits the
 			// retryable flag, but do not force a 120s credential cooldown for
@@ -1697,8 +1622,6 @@ func classifyAgyError(err error, stderr string) error {
 		return agyLicenseUnavailableError(msg, currentConfig().AutoDisableTOS)
 	case agyAccountNotEligible(msg):
 		return agyAccountNotEligibleError(msg, currentConfig().AutoDisableTOS)
-	case agyVerifyAccount(msg):
-		return pError("agy_validation_required", nonEmpty(msg, "Antigravity requires account verification"), http.StatusForbidden)
 	case strings.Contains(lower, "quota"), strings.Contains(lower, "rate limit"), strings.Contains(lower, "too many requests"), strings.Contains(lower, "resource_exhausted"), strings.Contains(lower, "weekly limit"):
 		markLimitsStale()
 		// An exhausted individual quota can report days until reset; cool the
