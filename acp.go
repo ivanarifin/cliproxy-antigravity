@@ -1180,6 +1180,7 @@ func runACPOnce(ctx context.Context, cfg pluginConfig, opts agyOptions, blocks [
 	result, err, retryable := runACPTurn(ctx, c, sessionID, sink, blocks, onUpdate)
 	if err != nil {
 		c.closeSession(sessionID)
+		result.ConversationID = sessionID
 		return result, nil, err, retryable
 	}
 	c.unregister(sessionID)
