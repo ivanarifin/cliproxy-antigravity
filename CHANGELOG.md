@@ -53,6 +53,15 @@ All notable changes to this project will be documented here.
 - The cleanup of abandoned staged prompts no longer removes the file of a turn that is still running, which could happen to turns longer than one hour (`print_timeout` above `1h`) in both modes.
 - Model metadata now reports the effort levels advertised by each model’s agy variants (#54).
 
+### Added
+
+- `model_api_max_retries` (default `0`) is passed to every `agy` child as `AGY_CLI_MODEL_API_MAX_RETRIES`, so exhausted-capacity turns fail over to another account immediately without requiring server-wide environment configuration. Set a higher value to let `agy` retry internally first.
+
+### Fixed
+
+- Antigravity upstream capacity failures (`UNAVAILABLE (code 503): No capacity available ...`) are no longer reported as successful assistant messages. ACP turns that surface the `⚠ ...` capacity banner now return a retryable HTTP 503 even when the failed turn reports usage, so CLIProxyAPI can cool the credential down and retry on another account instead of emitting the banner as model content or an empty HTTP 200. Structured `UNAVAILABLE` errors that `agy` marks as non-retryable no longer force the 120s credential cooldown. The same banner handling recognizes the `⚠ You do not have a valid license of this product ...` notice only as a leading banner. It returns a retryable 503 with a 30s cooldown by default; `auto_disable_invalid_license: true` opts into a terminal result independently of `auto_disable_tos`. The `⚠ Individual quota reached ... Resets in 98h...` banner is now a retryable 429 with the parsed reset delay as cooldown, so the exhausted account is rested until its quota renews instead of returning the notice as content. The same treatment now covers the `⚠ Antigravity weekly limit ... exhausted; resets at ...` banner, and structured `RESOURCE_EXHAUSTED` errors carry the parsed reset (relative `Resets in ...` or absolute `resets at <RFC3339>`) as `retry_after_seconds`, so CLIProxyAPI cools the credential for the full quota window instead of reusing it seconds later. Accounts that fail Antigravity's eligibility check (`Eligibility check failed ... not eligible for Antigravity`) are treated as credential-terminal under the same `auto_disable_tos` switch: `tos_violation`/403 with auto-disable on, or `agy_account_not_eligible`/403 (non-retryable) when it is off.
+- Antigravity Terms of Service violations (`PERMISSION_DENIED`, reason `TOS_VIOLATION`, or the `This service has been disabled in this account for violation of Terms of Service` message) are now reported as `tos_violation` with HTTP 403. CLIProxyAPI treats that code as credential-terminal and disables the account instead of retrying it forever. Configurable with `auto_disable_tos` (default `true`); when disabled, the credential is only cooled down and stays in rotation.
+
 ## [0.7.1] - 2026-11-26
 
 ### Fixed
