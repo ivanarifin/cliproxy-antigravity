@@ -28,6 +28,11 @@ const (
 	searchRecordPrefix       = "result."
 	searchHooksLockName      = ".hooks.lock"
 	newHooksFileMode         = 0o600
+	// tmpfs (and some other filesystems) stamps mtime at a coarser granularity
+	// than time.Now, so a record written just after a turn starts can appear a
+	// few milliseconds older. Allow one second of clock-skew tolerance; records
+	// for a conversation are consumed and removed at the end of each turn.
+	searchRecordClockSkew = time.Second
 )
 
 var (
@@ -366,7 +371,7 @@ func collectSearchCalls(spool, conversationID string, since time.Time) []searchC
 		}
 		raw, readErr := os.ReadFile(path)
 		if conversationID != "" && readErr == nil && json.Unmarshal(raw, &record) == nil && record.ConversationID == conversationID {
-			if record.ToolCall.Name == "search_web" && !info.ModTime().Before(since) {
+			if record.ToolCall.Name == "search_web" && !info.ModTime().Before(since.Add(-searchRecordClockSkew)) {
 				calls = append(calls, searchCall{Query: record.ToolCall.Args.Query, Result: record.Result, StepIdx: record.StepIdx})
 			}
 			_ = os.Remove(path)
