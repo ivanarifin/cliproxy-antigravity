@@ -983,3 +983,35 @@ func mustCachePath(t *testing.T) string {
 	}
 	return path
 }
+
+func TestClassifyAgyErrorValidationRequiredKeepsLink(t *testing.T) {
+	stderr := "AGY_ERROR: {\"status\":\"PERMISSION_DENIED\",\"error_code\":403,\"reason\":\"VALIDATION_REQUIRED\",\"short_error\":\"Verify your account to continue.\",\"validation_url\":\"https://accounts.google.com/verify?token=abc\"}\n"
+	pe := asPluginError(classifyAgyError(errors.New("agent failed"), stderr))
+	if pe.Code != "agy_validation_required" || pe.HTTPStatus != http.StatusForbidden || pe.Retryable {
+		t.Fatalf("got code=%q status=%d retryable=%v, want agy_validation_required/403 non-retryable", pe.Code, pe.HTTPStatus, pe.Retryable)
+	}
+	if !strings.Contains(pe.Message, "https://accounts.google.com/verify?token=abc") {
+		t.Fatalf("message %q lost the verification link", pe.Message)
+	}
+}
+
+func TestClassifyAgyErrorPlainVerificationKeepsLink(t *testing.T) {
+	stderr := "Verify your account to continue. Open verification link: https://antigravity.google/verify?token=xyz\n"
+	pe := asPluginError(classifyAgyError(errors.New("exit status 1"), stderr))
+	if pe.Code != "agy_validation_required" || pe.HTTPStatus != http.StatusForbidden || pe.Retryable {
+		t.Fatalf("got code=%q status=%d retryable=%v, want agy_validation_required/403 non-retryable", pe.Code, pe.HTTPStatus, pe.Retryable)
+	}
+	if !strings.Contains(pe.Message, "https://antigravity.google/verify?token=xyz") {
+		t.Fatalf("message %q lost the verification link", pe.Message)
+	}
+}
+
+func TestAgyVerificationLinkExtraction(t *testing.T) {
+	if got := agyVerificationLink("quota failed, see https://example.com/docs"); got != "" {
+		t.Fatalf("unrelated URL extracted: %q", got)
+	}
+	escaped := `AGY_ERROR: {"reason":"VALIDATION_REQUIRED","validation_url":"https:\/\/example.com\/verify?x=1\u0026y=2"}`
+	if got := agyVerificationLink(escaped); got != "https://example.com/verify?x=1&y=2" {
+		t.Fatalf("escaped URL not decoded: %q", got)
+	}
+}
