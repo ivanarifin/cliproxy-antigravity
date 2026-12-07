@@ -1370,9 +1370,10 @@ const tosViolationCode = "tos_violation"
 // entitlement check fails. The credential cannot serve the request, so this is
 // an account-level rejection rather than assistant content.
 func agyLicenseUnavailable(msg string) bool {
-	lower := strings.ToLower(msg)
-	return strings.Contains(lower, "valid license of this product") ||
-		strings.Contains(lower, "request a license")
+	const bannerPrefix = "you do not have a valid license of this product"
+	msg = strings.TrimSpace(msg)
+	msg = strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(msg, "⚠"), "\ufe0f"))
+	return strings.HasPrefix(strings.ToLower(msg), bannerPrefix)
 }
 
 // isAgyTOSReason reports whether an upstream policy reason means the account
@@ -1576,7 +1577,7 @@ func classifyAgyError(err error, stderr string) error {
 			if !agyLicenseUnavailable(detail) {
 				detail = structured.ShortError
 			}
-			return agyLicenseUnavailableError(detail, currentConfig().AutoDisableTOS)
+			return agyLicenseUnavailableError(detail, currentConfig().AutoDisableInvalidLicense)
 		case agyAccountNotEligible(msg) || agyAccountNotEligible(structured.ShortError):
 			detail := msg
 			if !agyAccountNotEligible(detail) {
@@ -1617,9 +1618,7 @@ func classifyAgyError(err error, stderr string) error {
 	case agyTOSViolation(msg):
 		return agyTOSViolationError(msg, currentConfig().AutoDisableTOS)
 	case agyLicenseUnavailable(msg):
-		// An invalid license means the credential cannot serve, so it follows
-		// the same auto-disable policy as a Terms of Service violation.
-		return agyLicenseUnavailableError(msg, currentConfig().AutoDisableTOS)
+		return agyLicenseUnavailableError(msg, currentConfig().AutoDisableInvalidLicense)
 	case agyAccountNotEligible(msg):
 		return agyAccountNotEligibleError(msg, currentConfig().AutoDisableTOS)
 	case strings.Contains(lower, "quota"), strings.Contains(lower, "rate limit"), strings.Contains(lower, "too many requests"), strings.Contains(lower, "resource_exhausted"), strings.Contains(lower, "weekly limit"):
@@ -1727,19 +1726,16 @@ func prepareAgyExecutionWithOptions(req rpcExecutorRequest, discover, applyPromp
 			}
 			return agyExecution{}, promptTooLargeErrorWithContext(len(prompt), cfg.MaxPromptBytes, len(chatReq.Messages), len(chatReq.Tools))
 		}
-		staged, stagedRefs, buildErr := buildChatPromptForTracked(chatReq, nativeID, cfg.Workdir, true)
-		mediaRefs = append(mediaRefs, stagedRefs...)
-		if buildErr != nil {
-			releaseMediaRefs(mediaRefs)
-			return agyExecution{}, buildErr
-		}
+		// Reuse the rendered message body and its held attachments instead of
+		// downloading or staging them again to change the preamble.
+		staged := withStagedPreamble(prompt)
 		path, writeErr := writePromptFile(staged)
 		if writeErr != nil {
 			releaseMediaRefs(mediaRefs)
 			return agyExecution{}, pError("prompt_staging_failed", "failed to stage the oversized prompt: "+writeErr.Error(), http.StatusInternalServerError)
 		}
 		log.Printf("cliproxy-antigravity: staged oversized prompt (%d bytes > max_prompt_bytes=%d, messages=%d, tools=%d, model=%s)", len(staged), cfg.MaxPromptBytes, len(chatReq.Messages), len(chatReq.Tools), opts.NativeModel)
-		run.prompt = fileHandoffPromptFor(path, staged, len(chatReq.Tools) > 0)
+		run.prompt = fileHandoffPromptFor(path, staged, len(chatReq.Tools) > 0, mediaRefs...)
 		run.stagedBytes = len(staged)
 		cleanup = append(cleanup, func() { removeStagedPrompt(path) })
 	} else if applyPromptLimit && cfg.MaxPromptBytes == 0 && len(prompt) >= defaultMaxPromptBytes {
