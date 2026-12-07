@@ -173,14 +173,14 @@ func runAgyUsage(ctx context.Context, cfg pluginConfig, legacy bool) (agyLimits,
 		return agyLimits{}, fmt.Errorf("agy usage: %w", ctx.Err()), false
 	}
 	if errWait != nil {
-		if challenge := agyQuotaVerificationError(stderr.String()); challenge != nil {
+		if challenge := agyQuotaVerificationError(stderr.String() + "\n" + stdout.String()); challenge != nil {
 			return agyLimits{}, challenge, false
 		}
 		return agyLimits{}, classifyAgyError(errWait, stderr.String()), !legacy && unsupportedAgyUsage(stderr.String())
 	}
 	limits, err := parseAgyUsageOutput(stdout.Bytes())
 	if err != nil {
-		if challenge := agyQuotaVerificationError(stderr.String()); challenge != nil {
+		if challenge := agyQuotaVerificationError(stderr.String() + "\n" + stdout.String()); challenge != nil {
 			return agyLimits{}, challenge, false
 		}
 	}
@@ -469,12 +469,14 @@ type managementResponse struct {
 }
 
 type limitsReport struct {
-	Provider    string          `json:"provider"`
-	Tracking    bool            `json:"tracking"`
-	FetchedAt   string          `json:"fetched_at,omitempty"`
-	Description string          `json:"description,omitempty"`
-	Groups      []agyLimitGroup `json:"groups"`
-	Error       string          `json:"error,omitempty"`
+	Provider        string          `json:"provider"`
+	Tracking        bool            `json:"tracking"`
+	FetchedAt       string          `json:"fetched_at,omitempty"`
+	Description     string          `json:"description,omitempty"`
+	Groups          []agyLimitGroup `json:"groups"`
+	Error           string          `json:"error,omitempty"`
+	Code            string          `json:"code,omitempty"`
+	VerificationURL string          `json:"verification_url,omitempty"`
 }
 
 // handleAccountLimits returns the usage limits for one auth file. The accounts
@@ -526,7 +528,14 @@ func handleAccountLimits(cfg pluginConfig, authDir, file string, refresh bool) m
 	status := http.StatusOK
 	if limitErr != nil {
 		report.Error = limitErr.Error()
-		if limits == nil {
+		if isAgyQuotaVerificationError(limitErr) {
+			report.Code = agyQuotaVerificationCode
+			report.VerificationURL = agyQuotaVerificationURL(report.Error)
+			report.Error = "Verify your account to continue."
+			report.Groups = []agyLimitGroup{}
+			report.FetchedAt = ""
+			report.Description = ""
+		} else if limits == nil {
 			status = http.StatusBadGateway
 		}
 	}
