@@ -1092,9 +1092,9 @@ func drainACP(limit time.Duration) {
 	})
 }
 
-// runACP executes one prompt on the resident agy for cfg's account. onDelta, when set, receives
-// assistant text as it streams; returning an error from it cancels the ACP turn.
-func runACP(parentCtx context.Context, cfg pluginConfig, opts agyOptions, plan *acpPlan, onDelta func(string) error, onPromptStart func(), canRetry func() bool) (agyResult, *acpConv, error) {
+// runACP executes one prompt on the resident agy for cfg's account. onUpdate, when set, receives
+// each agent_message_chunk and agent_thought_chunk as it streams; returning an error from it cancels the ACP turn.
+func runACP(parentCtx context.Context, cfg pluginConfig, opts agyOptions, plan *acpPlan, onUpdate func(acpUpdate) error, onPromptStart func(), canRetry func() bool) (agyResult, *acpConv, error) {
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
@@ -1102,12 +1102,14 @@ func runACP(parentCtx context.Context, cfg pluginConfig, opts agyOptions, plan *
 	defer cancel()
 
 	emitted := false
-	wrapped := func(text string) error {
-		emitted = true
-		if onDelta == nil {
+	wrapped := func(u acpUpdate) error {
+		if onUpdate == nil {
+			// Non-streaming turns only collect message text, so a discarded thought must not block a retry.
+			emitted = emitted || u.Kind == "agent_message_chunk"
 			return nil
 		}
-		return onDelta(text)
+		emitted = true
+		return onUpdate(u)
 	}
 	var blocks []acpPromptBlock
 	var reuse *acpConv
@@ -1139,7 +1141,7 @@ func sessionGone(err error) bool {
 
 // runACPOnce runs one turn on reuse's session, or a fresh one. A successful turn leaves the session
 // open for the caller to retain; retryable=true only when the resident died under the request.
-func runACPOnce(ctx context.Context, cfg pluginConfig, opts agyOptions, blocks []acpPromptBlock, onDelta func(string) error, onPromptStart func(), reuse *acpConv) (agyResult, *acpConv, error, bool) {
+func runACPOnce(ctx context.Context, cfg pluginConfig, opts agyOptions, blocks []acpPromptBlock, onUpdate func(acpUpdate) error, onPromptStart func(), reuse *acpConv) (agyResult, *acpConv, error, bool) {
 	var c *acpClient
 	var sessionID string
 	if reuse != nil {
@@ -1175,7 +1177,7 @@ func runACPOnce(ctx context.Context, cfg pluginConfig, opts agyOptions, blocks [
 	if onPromptStart != nil {
 		onPromptStart()
 	}
-	result, err, retryable := runACPTurn(ctx, c, sessionID, sink, blocks, onDelta)
+	result, err, retryable := runACPTurn(ctx, c, sessionID, sink, blocks, onUpdate)
 	if err != nil {
 		c.closeSession(sessionID)
 		return result, nil, err, retryable
@@ -1207,8 +1209,8 @@ func acpTurnResult(sessionID, text string, usage agyUsage) (agyResult, error) {
 	}, nil
 }
 
-// runACPTurn sends one prompt on an open session and streams its reply through onDelta.
-func runACPTurn(ctx context.Context, c *acpClient, sessionID string, sink *acpSink, blocks []acpPromptBlock, onDelta func(string) error) (agyResult, error, bool) {
+// runACPTurn sends one prompt on an open session and streams its reply and thoughts through onUpdate.
+func runACPTurn(ctx context.Context, c *acpClient, sessionID string, sink *acpSink, blocks []acpPromptBlock, onUpdate func(acpUpdate) error) (agyResult, error, bool) {
 	tracker := c.trackQuota()
 	defer c.untrackQuota(tracker)
 
@@ -1232,11 +1234,13 @@ func runACPTurn(ctx context.Context, c *acpClient, sessionID string, sink *acpSi
 			tracker.noteProgress()
 		}
 		for _, u := range items {
-			if u.Kind != "agent_message_chunk" || u.Text == "" {
+			if u.Text == "" || (u.Kind != "agent_message_chunk" && u.Kind != "agent_thought_chunk") {
 				continue
 			}
-			text.WriteString(u.Text)
-			if err := onDelta(u.Text); err != nil {
+			if u.Kind == "agent_message_chunk" {
+				text.WriteString(u.Text)
+			}
+			if err := onUpdate(u); err != nil {
 				return err
 			}
 		}
