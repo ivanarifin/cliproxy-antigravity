@@ -343,11 +343,9 @@
         details = el('div', { class: 'err' }, 'Could not load limits. ' + (hideEmail ? '' : state.error));
         details.append(el('button', { type: 'button', onclick: () => loadLimits(acc, true) }, 'Retry'));
       } else if (state.status === 'verification') {
-        details = el('div', { class: 'err' }, 'Verify your account to continue. ');
-        if (!hideEmail && state.verificationURL) {
-          details.append(el('a', { href: state.verificationURL, target: '_blank', rel: 'noopener noreferrer' }, 'Open verification link'));
-        }
-        details.append(el('button', { type: 'button', onclick: () => loadLimits(acc, true) }, 'Refresh limits'));
+        details = el('div', { class: 'err' }, 'Verify your account to continue. ',
+          !hideEmail && state.verificationURL ? el('a', { href: state.verificationURL, target: '_blank', rel: 'noopener noreferrer' }, 'Open verification link') : null,
+          el('button', { type: 'button', onclick: () => loadLimits(acc, true) }, 'Refresh limits'));
       } else if (state.status === 'ready') {
         const groups = el('div', { class: 'groups' });
         for (const g of state.groups || []) {

@@ -24,6 +24,21 @@ All notable changes to this project will be documented here.
 - `mode: acp` now honors `max_prompt_action: stage` (the default): a prompt over `max_prompt_bytes` is written to a private file that `agy` reads in full, instead of being sent inline where `agy` drops its tail and with it the newest user message. A reused session stays reused, and only its new messages are staged. Non-streaming responses report the staged size like `mode: print` (#52).
 - The cleanup of abandoned staged prompts no longer removes the file of a turn that is still running, which could happen to turns longer than one hour (`print_timeout` above `1h`) in both modes.
 
+## [0.11.0] - 2026-12-08
+
+### Added
+
+- `strip_client_metadata` (default `false`): removes standalone `x-anthropic-billing-header:`, `anthropic-version:` and `anthropic-beta:` lines from `system` and `developer` messages before they reach `agy`, in `print`, `acp` and `count_tokens` alike. String content and text parts (`text`, `input_text`, `output_text`, untyped) are both handled; user, assistant and tool messages are never changed (#75).
+- Accounts page: accounts are paginated and can be filtered by email. Usage limits load per account on demand instead of probing every account when the page opens. `GET /v0/management/agy/limits?file=<auth file>` returns one account's limits (#63, by @ivanarifin).
+
+### Changed
+
+- `GET /v0/management/agy/accounts` returns only cached limits by default; add `?limits=1` for the previous behaviour of fetching every signed-in account's limits (#63).
+
+### Fixed
+
+- When `agy usage` reports that an account must be verified, quota refresh returns the non-retryable `agy_validation_required` error, with the Google verification link when one is available, instead of stale quota. The accounts page shows the link, including for cached results (#73, #63, by @ivanarifin).
+
 ## [0.10.0] - 2026-12-07
 
 ### Added

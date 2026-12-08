@@ -600,7 +600,14 @@ func handleManagement(req managementRequest) managementResponse {
 	status := http.StatusOK
 	if err != nil {
 		report.Error = err.Error()
-		if limits == nil {
+		if isAgyQuotaVerificationError(err) {
+			report.Code = agyQuotaVerificationCode
+			report.VerificationURL = agyQuotaVerificationURL(report.Error)
+			report.Error = "Verify your account to continue."
+			report.Groups = []agyLimitGroup{}
+			report.FetchedAt = ""
+			report.Description = ""
+		} else if limits == nil {
 			status = http.StatusBadGateway
 		}
 	}
