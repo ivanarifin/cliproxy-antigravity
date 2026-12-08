@@ -1395,6 +1395,7 @@ func agyTOSViolation(msg string) bool {
 	lower := strings.ToLower(msg)
 	return isAgyTOSReason(msg) ||
 		strings.Contains(lower, "tos_violation") ||
+		strings.HasPrefix(strings.TrimSpace(strings.TrimPrefix(lower, "⚠")), "this service has been disabled in this account") ||
 		strings.Contains(lower, "violation of terms of service") ||
 		strings.Contains(lower, "violation of the terms of service") ||
 		strings.Contains(lower, "violating the terms of service") ||
